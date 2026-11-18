@@ -38,6 +38,10 @@ func (t *ecsTestClient) DescribeTaskDefinition(ctx context.Context, params *ecs.
 							Name:  new("DATABASE_SERVER"),
 							Value: new("database01.my-company.com"),
 						},
+						{
+							Name:  new("API_TOKEN"),
+							Value: new("sentinel-taskdef-env-value"),
+						},
 					},
 					EnvironmentFiles: []types.EnvironmentFile{},
 					MountPoints: []types.MountPoint{
@@ -79,6 +83,7 @@ func (t *ecsTestClient) DescribeTaskDefinition(ctx context.Context, params *ecs.
 							"awslogs-group":         "ECSLogGroup-ecs-template",
 							"awslogs-region":        "eu-west-1",
 							"awslogs-stream-prefix": "ecs-demo-app",
+							"splunk-token":          "sentinel-taskdef-log-token",
 						},
 						SecretOptions: []types.Secret{
 							{
