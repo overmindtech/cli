@@ -2,8 +2,10 @@ package manual_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -455,6 +457,45 @@ func TestComputeVirtualMachineScaleSet(t *testing.T) {
 		assertNestedValue(t, sdpItem, true, "properties", "virtualMachineProfile", "userData")
 		assertNestedValue(t, sdpItem, true, "properties", "virtualMachineProfile", "osProfile", "customData")
 		assertNestedValue(t, sdpItem, "testvm", "properties", "virtualMachineProfile", "osProfile", "computerNamePrefix")
+	})
+
+	t.Run("GetRedactsExtensionSettings", func(t *testing.T) {
+		const (
+			command   = "azure-vmss-ext-command-sentinel-ENG6872"
+			protected = "azure-vmss-ext-protected-sentinel-ENG6872"
+		)
+
+		scaleSetName := "test-vmss-extensions"
+		scaleSet := createAzureVirtualMachineScaleSet(scaleSetName, "Succeeded")
+		ext := scaleSet.Properties.VirtualMachineProfile.ExtensionProfile.Extensions[0]
+		ext.Properties.Settings = map[string]any{"commandToExecute": command}
+		ext.Properties.ProtectedSettings = map[string]any{"storageAccountKey": protected}
+
+		mockClient := mocks.NewMockVirtualMachineScaleSetsClient(ctrl)
+		mockClient.EXPECT().Get(ctx, resourceGroup, scaleSetName, nil).Return(
+			armcompute.VirtualMachineScaleSetsClientGetResponse{
+				VirtualMachineScaleSet: *scaleSet,
+			}, nil)
+
+		wrapper := manual.NewComputeVirtualMachineScaleSet(mockClient, []azureshared.ResourceGroupScope{azureshared.NewResourceGroupScope(subscriptionID, resourceGroup)})
+		adapter := sources.WrapperToAdapter(wrapper, sdpcache.NewNoOpCache())
+
+		sdpItem, qErr := adapter.Get(ctx, wrapper.Scopes()[0], scaleSetName, true)
+		if qErr != nil {
+			t.Fatalf("Expected no error, got: %v", qErr)
+		}
+
+		assertAttributesOmitSecrets(t, sdpItem, command, protected)
+		assertLinksOmitSecrets(t, sdpItem, command, protected)
+
+		// Non-secret extension fields are kept.
+		b, err := json.Marshal(sdpItem.GetAttributes().GetAttrStruct().AsMap())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "CustomScriptExtension") {
+			t.Errorf("expected extension name to be kept, got %s", b)
+		}
 	})
 
 	t.Run("ErrorHandling", func(t *testing.T) {

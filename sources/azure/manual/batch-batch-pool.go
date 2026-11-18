@@ -154,7 +154,7 @@ func (b batchBatchPoolWrapper) azurePoolToSDPItem(pool *armbatch.Pool, accountNa
 	if pool.Name == nil {
 		return nil, azureshared.QueryError(errors.New("pool name is nil"), scope, b.Type())
 	}
-	attributes, err := shared.ToAttributesWithExclude(pool, "tags")
+	attributes, err := shared.ToAttributesWithPresence(pool, []string{"tags"}, batchPoolSecretPresencePaths)
 	if err != nil {
 		return nil, azureshared.QueryError(err, scope, b.Type())
 	}
