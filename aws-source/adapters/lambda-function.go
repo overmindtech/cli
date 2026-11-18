@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -116,6 +115,18 @@ func functionGetFunc(ctx context.Context, client LambdaClient, scope string, inp
 		function.Configuration = &configCopy
 	}
 
+	// Code.Location is a presigned S3 URL that lets anyone download the
+	// deployment package until it expires. Keep only the unsigned location.
+	if function.Code != nil && function.Code.Location != nil {
+		codeCopy := *function.Code
+		if unsigned, err := stripPresignedQuery(*function.Code.Location); err == nil {
+			codeCopy.Location = &unsigned
+		} else {
+			codeCopy.Location = nil
+		}
+		function.Code = &codeCopy
+	}
+
 	attributes, err := ToAttributesWithExclude(function, "resultMetadata")
 	if err != nil {
 		return nil, err
@@ -137,25 +148,15 @@ func functionGetFunc(ctx context.Context, client LambdaClient, scope string, inp
 
 	if function.Code != nil {
 		if function.Code.Location != nil {
-			u, err := url.Parse(*function.Code.Location)
-			if err == nil {
-				qps := u.Query()
-				for k := range qps {
-					if strings.HasPrefix(k, "X-Amz-") {
-						qps.Del(k)
-					}
-				}
-				u.RawQuery = qps.Encode()
-
-				item.LinkedItemQueries = append(item.LinkedItemQueries, &sdp.LinkedItemQuery{
-					Query: &sdp.Query{
-						Type:   "http",
-						Method: sdp.QueryMethod_SEARCH,
-						Query:  u.String(),
-						Scope:  "global",
-					},
-				})
-			}
+			// Location was already stripped of its signature above.
+			item.LinkedItemQueries = append(item.LinkedItemQueries, &sdp.LinkedItemQuery{
+				Query: &sdp.Query{
+					Type:   "http",
+					Method: sdp.QueryMethod_SEARCH,
+					Query:  *function.Code.Location,
+					Scope:  "global",
+				},
+			})
 		}
 
 		if function.Code.ImageUri != nil {
