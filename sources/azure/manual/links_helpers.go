@@ -2,6 +2,7 @@ package manual
 
 import (
 	"net"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -45,7 +46,7 @@ func AppendURILinks(
 		Query: &sdp.Query{
 			Type:   stdlib.NetworkHTTP.String(),
 			Method: sdp.QueryMethod_SEARCH,
-			Query:  uri,
+			Query:  stripURLQuery(uri),
 			Scope:  "global",
 		},
 	})
@@ -92,5 +93,36 @@ func networkIPQuery(query string) *sdp.LinkedItemQuery {
 			Query:  query,
 			Scope:  "global",
 		},
+	}
+}
+
+// stripURLQuery removes user info, the query string and the fragment from
+// uri. Azure storage URLs often carry a SAS token in the query, which grants
+// access on its own, so it must not end up in a link query. An unparsable uri
+// is cut at the first '?' or '#'.
+func stripURLQuery(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil {
+		if i := strings.IndexAny(uri, "?#"); i >= 0 {
+			return uri[:i]
+		}
+		return uri
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+// stripHTTPLinkQueries applies stripURLQuery to every HTTP link query in
+// links, in place. Use it on links extracted from free-form JSON such as
+// extension settings, where URLs may carry SAS tokens.
+func stripHTTPLinkQueries(links []*sdp.LinkedItemQuery) {
+	for _, link := range links {
+		if q := link.GetQuery(); q != nil && q.GetType() == stdlib.NetworkHTTP.String() {
+			q.Query = stripURLQuery(q.GetQuery())
+		}
 	}
 }

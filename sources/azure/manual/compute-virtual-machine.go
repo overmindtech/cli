@@ -187,10 +187,12 @@ func (c computeVirtualMachineWrapper) ListStream(ctx context.Context, stream dis
 func (c computeVirtualMachineWrapper) azureVirtualMachineToSDPItem(vm *armcompute.VirtualMachine, scope string) (*sdp.Item, *sdp.QueryError) {
 	// Replace bootstrap payloads with a presence flag. A digest would still let
 	// someone confirm a guessed low-entropy payload from the stored item.
-	attributes, err := shared.ToAttributesWithPresence(vm, []string{"tags"}, []string{
+	// A VM Get also returns its extensions under resources, with settings
+	// that carry script commands and SAS tokens.
+	attributes, err := shared.ToAttributesWithPresence(vm, []string{"tags"}, append([]string{
 		"properties.userData",
 		"properties.osProfile.customData",
-	})
+	}, extensionSettingsPresencePaths("resources.properties")...))
 	if err != nil {
 		return nil, &sdp.QueryError{
 			ErrorType:   sdp.QueryError_OTHER,

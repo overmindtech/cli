@@ -132,6 +132,112 @@ func TestBatchBatchPool(t *testing.T) {
 		})
 	})
 
+	t.Run("Get_RedactsSecrets", func(t *testing.T) {
+		const (
+			command     = "batch-command-sentinel-ENG6872"
+			envValue    = "batch-env-sentinel-ENG6872"
+			sasSig      = "batchSasSigSentinelENG6872"
+			regPassword = "batch-registry-password-sentinel-ENG6872"
+			extSetting  = "batch-ext-setting-sentinel-ENG6872"
+			accountKey  = "batch-account-key-sentinel-ENG6872"
+			userPass    = "batch-user-password-sentinel-ENG6872"
+			sshKey      = "batch-ssh-key-sentinel-ENG6872"
+		)
+
+		pool := createAzureBatchPool(poolName)
+		pool.Properties.StartTask = &armbatch.StartTask{
+			CommandLine: new(command),
+			EnvironmentSettings: []*armbatch.EnvironmentSetting{
+				{Name: new("STORAGE_KEY"), Value: new(envValue)},
+			},
+			ResourceFiles: []*armbatch.ResourceFile{
+				{
+					HTTPURL:  new("https://acct.blob.core.windows.net/setup/install.sh?sv=2022-11-02&sig=" + sasSig),
+					FilePath: new("install.sh"),
+				},
+			},
+			ContainerSettings: &armbatch.TaskContainerSettings{
+				ImageName: new("myregistry.azurecr.io/app:1"),
+				Registry: &armbatch.ContainerRegistry{
+					RegistryServer: new("myregistry.azurecr.io"),
+					UserName:       new("puller"),
+					Password:       new(regPassword),
+				},
+			},
+		}
+		pool.Properties.DeploymentConfiguration = &armbatch.DeploymentConfiguration{
+			VirtualMachineConfiguration: &armbatch.VirtualMachineConfiguration{
+				NodeAgentSKUID: new("batch.node.ubuntu 22.04"),
+				ContainerConfiguration: &armbatch.ContainerConfiguration{
+					ContainerRegistries: []*armbatch.ContainerRegistry{
+						{RegistryServer: new("myregistry.azurecr.io"), Password: new(regPassword)},
+					},
+				},
+				Extensions: []*armbatch.VMExtension{
+					{
+						Name:              new("CustomScript"),
+						Publisher:         new("Microsoft.Azure.Extensions"),
+						Type:              new("CustomScript"),
+						Settings:          map[string]any{"commandToExecute": extSetting},
+						ProtectedSettings: map[string]any{"storageAccountKey": accountKey},
+					},
+				},
+			},
+		}
+		pool.Properties.MountConfiguration = []*armbatch.MountConfiguration{
+			{
+				AzureBlobFileSystemConfiguration: &armbatch.AzureBlobFileSystemConfiguration{
+					AccountName:       new("acct"),
+					ContainerName:     new("data"),
+					RelativeMountPath: new("data"),
+					AccountKey:        new(accountKey),
+				},
+			},
+		}
+		pool.Properties.UserAccounts = []*armbatch.UserAccount{
+			{
+				Name:     new("batchuser"),
+				Password: new(userPass),
+				LinuxUserConfiguration: &armbatch.LinuxUserConfiguration{
+					SSHPrivateKey: new(sshKey),
+				},
+			},
+		}
+
+		mockClient := mocks.NewMockBatchPoolsClient(ctrl)
+		mockClient.EXPECT().Get(ctx, resourceGroup, accountName, poolName).Return(
+			armbatch.PoolClientGetResponse{
+				Pool: *pool,
+			}, nil)
+
+		wrapper := manual.NewBatchBatchPool(mockClient, []azureshared.ResourceGroupScope{azureshared.NewResourceGroupScope(subscriptionID, resourceGroup)})
+		adapter := sources.WrapperToAdapter(wrapper, sdpcache.NewNoOpCache())
+
+		sdpItem, qErr := adapter.Get(ctx, scope, shared.CompositeLookupKey(accountName, poolName), true)
+		if qErr != nil {
+			t.Fatalf("Expected no error, got: %v", qErr)
+		}
+
+		secrets := []string{command, envValue, sasSig, regPassword, extSetting, accountKey, userPass, sshKey}
+		assertAttributesOmitSecrets(t, sdpItem, secrets...)
+		assertLinksOmitSecrets(t, sdpItem, secrets...)
+		assertNestedValue(t, sdpItem, true, "properties", "startTask", "commandLine")
+		assertNestedValue(t, sdpItem, true, "properties", "startTask", "containerSettings", "registry", "password")
+		assertNestedValue(t, sdpItem, "puller", "properties", "startTask", "containerSettings", "registry", "username")
+
+		// The resource file is still linked, without its SAS token.
+		hasHTTPLink := false
+		for _, liq := range sdpItem.GetLinkedItemQueries() {
+			if liq.GetQuery().GetType() == stdlib.NetworkHTTP.String() &&
+				liq.GetQuery().GetQuery() == "https://acct.blob.core.windows.net/setup/install.sh" {
+				hasHTTPLink = true
+			}
+		}
+		if !hasHTTPLink {
+			t.Error("expected an HTTP link to the resource file without its query")
+		}
+	})
+
 	t.Run("Get_InvalidQueryParts", func(t *testing.T) {
 		mockClient := mocks.NewMockBatchPoolsClient(ctrl)
 		wrapper := manual.NewBatchBatchPool(mockClient, []azureshared.ResourceGroupScope{azureshared.NewResourceGroupScope(subscriptionID, resourceGroup)})

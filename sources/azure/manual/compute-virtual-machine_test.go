@@ -326,6 +326,43 @@ func TestComputeVirtualMachine(t *testing.T) {
 		assertNestedValue(t, sdpItem, "test-vm-userdata", "properties", "osProfile", "computerName")
 	})
 
+	t.Run("GetRedactsEmbeddedExtensionSettings", func(t *testing.T) {
+		const (
+			command   = "azure-vm-ext-command-sentinel-ENG6872"
+			protected = "azure-vm-ext-protected-sentinel-ENG6872"
+		)
+
+		vmName := "test-vm-extensions"
+		vm := createAzureVirtualMachine(vmName, "Succeeded")
+		vm.Resources = []*armcompute.VirtualMachineExtension{
+			{
+				Name: new("CustomScript"),
+				Properties: &armcompute.VirtualMachineExtensionProperties{
+					Publisher:         new("Microsoft.Azure.Extensions"),
+					Settings:          map[string]any{"commandToExecute": command},
+					ProtectedSettings: map[string]any{"storageAccountKey": protected},
+				},
+			},
+		}
+
+		mockClient := mocks.NewMockVirtualMachinesClient(ctrl)
+		mockClient.EXPECT().Get(ctx, resourceGroup, vmName, nil).Return(
+			armcompute.VirtualMachinesClientGetResponse{
+				VirtualMachine: *vm,
+			}, nil)
+
+		wrapper := manual.NewComputeVirtualMachine(mockClient, []azureshared.ResourceGroupScope{azureshared.NewResourceGroupScope(subscriptionID, resourceGroup)})
+		adapter := sources.WrapperToAdapter(wrapper, sdpcache.NewNoOpCache())
+
+		sdpItem, qErr := adapter.Get(ctx, wrapper.Scopes()[0], vmName, true)
+		if qErr != nil {
+			t.Fatalf("Expected no error, got: %v", qErr)
+		}
+
+		assertAttributesOmitSecrets(t, sdpItem, command, protected)
+		assertLinksOmitSecrets(t, sdpItem, command, protected)
+	})
+
 	t.Run("ErrorHandling", func(t *testing.T) {
 		expectedErr := errors.New("VM not found")
 
@@ -401,6 +438,19 @@ func assertAttributesOmitSecrets(t *testing.T, item *sdp.Item, secrets ...string
 	for _, secret := range secrets {
 		if strings.Contains(attrsJSON, secret) {
 			t.Errorf("secret value %q leaked in attributes: %s", secret, attrsJSON)
+		}
+	}
+}
+
+// assertLinksOmitSecrets fails if any linked item query contains one of the
+// secrets, for example a SAS signature in an HTTP link.
+func assertLinksOmitSecrets(t *testing.T, item *sdp.Item, secrets ...string) {
+	t.Helper()
+	for _, liq := range item.GetLinkedItemQueries() {
+		for _, secret := range secrets {
+			if strings.Contains(liq.GetQuery().GetQuery(), secret) {
+				t.Errorf("secret value %q leaked in %s link query %q", secret, liq.GetQuery().GetType(), liq.GetQuery().GetQuery())
+			}
 		}
 	}
 }
