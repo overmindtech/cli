@@ -113,10 +113,11 @@ func (c computeVirtualMachineScaleSetWrapper) azureVirtualMachineScaleSetToSDPIt
 	}
 	// Replace bootstrap payloads with a presence flag. A digest would still let
 	// someone confirm a guessed low-entropy payload from the stored item.
-	attributes, err := shared.ToAttributesWithPresence(scaleSet, []string{"tags"}, []string{
+	// Embedded extension settings carry script commands and SAS tokens.
+	attributes, err := shared.ToAttributesWithPresence(scaleSet, []string{"tags"}, append([]string{
 		"properties.virtualMachineProfile.userData",
 		"properties.virtualMachineProfile.osProfile.customData",
-	})
+	}, extensionSettingsPresencePaths("properties.virtualMachineProfile.extensionProfile.extensions.properties")...))
 	if err != nil {
 		return nil, azureshared.QueryError(err, scope, c.Type())
 	}

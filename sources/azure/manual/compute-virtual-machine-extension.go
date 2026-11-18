@@ -60,7 +60,9 @@ func (c computeVirtualMachineExtensionWrapper) Get(ctx context.Context, scope st
 }
 
 func (c computeVirtualMachineExtensionWrapper) azureVirtualMachineExtensionToSDPItem(extension *armcompute.VirtualMachineExtension, virtualMachineName, extensionName, scope string) (*sdp.Item, *sdp.QueryError) {
-	attributes, err := shared.ToAttributesWithExclude(extension, "tags")
+	// Extension settings carry script commands and file URIs with SAS
+	// tokens. Keep only a presence flag, as for VM userData.
+	attributes, err := shared.ToAttributesWithPresence(extension, []string{"tags"}, extensionSettingsPresencePaths("properties"))
 	if err != nil {
 		return nil, azureshared.QueryError(err, scope, c.Type())
 	}
@@ -142,6 +144,8 @@ func (c computeVirtualMachineExtensionWrapper) azureVirtualMachineExtensionToSDP
 	if extension.Properties != nil && extension.Properties.Settings != nil {
 		settingsLinks, err := sdp.ExtractLinksFrom(extension.Properties.Settings)
 		if err == nil && settingsLinks != nil {
+			// Drop SAS tokens and other credentials in URL queries.
+			stripHTTPLinkQueries(settingsLinks)
 			sdpItem.LinkedItemQueries = append(sdpItem.LinkedItemQueries, settingsLinks...)
 			// Also extract DNS links from HTTP URLs
 			for _, link := range settingsLinks {
@@ -167,6 +171,8 @@ func (c computeVirtualMachineExtensionWrapper) azureVirtualMachineExtensionToSDP
 	if extension.Properties != nil && extension.Properties.ProtectedSettings != nil {
 		protectedSettingsLinks, err := sdp.ExtractLinksFrom(extension.Properties.ProtectedSettings)
 		if err == nil && protectedSettingsLinks != nil {
+			// Drop SAS tokens and other credentials in URL queries.
+			stripHTTPLinkQueries(protectedSettingsLinks)
 			sdpItem.LinkedItemQueries = append(sdpItem.LinkedItemQueries, protectedSettingsLinks...)
 			// Also extract DNS links from HTTP URLs
 			for _, link := range protectedSettingsLinks {

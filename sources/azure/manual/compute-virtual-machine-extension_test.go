@@ -248,6 +248,53 @@ func TestComputeVirtualMachineExtension(t *testing.T) {
 		}
 	})
 
+	t.Run("Get_RedactsSettings", func(t *testing.T) {
+		const (
+			command   = "azure-ext-command-sentinel-ENG6872"
+			sasSig    = "azureExtSasSigSentinelENG6872"
+			protected = "azure-ext-protected-sentinel-ENG6872"
+		)
+
+		extension := createAzureVirtualMachineExtension(extensionName, vmName)
+		extension.Properties.Settings = map[string]any{
+			"fileUris":         []any{"https://acct.blob.core.windows.net/scripts/run.sh?sv=2022-11-02&sig=" + sasSig},
+			"commandToExecute": command,
+		}
+		extension.Properties.ProtectedSettings = map[string]any{"storageAccountKey": protected}
+
+		mockClient := mocks.NewMockVirtualMachineExtensionsClient(ctrl)
+		mockClient.EXPECT().Get(ctx, resourceGroup, vmName, extensionName, nil).Return(
+			armcompute.VirtualMachineExtensionsClientGetResponse{
+				VirtualMachineExtension: *extension,
+			}, nil)
+
+		wrapper := manual.NewComputeVirtualMachineExtension(mockClient, []azureshared.ResourceGroupScope{azureshared.NewResourceGroupScope(subscriptionID, resourceGroup)})
+		adapter := sources.WrapperToAdapter(wrapper, sdpcache.NewNoOpCache())
+
+		scope := subscriptionID + "." + resourceGroup
+		sdpItem, qErr := adapter.Get(ctx, scope, shared.CompositeLookupKey(vmName, extensionName), true)
+		if qErr != nil {
+			t.Fatalf("Expected no error, got: %v", qErr)
+		}
+
+		assertAttributesOmitSecrets(t, sdpItem, command, sasSig, protected)
+		assertLinksOmitSecrets(t, sdpItem, command, sasSig, protected)
+		assertNestedValue(t, sdpItem, true, "properties", "settings")
+		assertNestedValue(t, sdpItem, true, "properties", "protectedSettings")
+
+		// The script URL is still linked, without its SAS token.
+		hasHTTPLink := false
+		for _, liq := range sdpItem.GetLinkedItemQueries() {
+			if liq.GetQuery().GetType() == stdlib.NetworkHTTP.String() &&
+				liq.GetQuery().GetQuery() == "https://acct.blob.core.windows.net/scripts/run.sh" {
+				hasHTTPLink = true
+			}
+		}
+		if !hasHTTPLink {
+			t.Error("expected an HTTP link to the script URL without its query")
+		}
+	})
+
 	t.Run("Get_WithSettingsIP", func(t *testing.T) {
 		extension := createAzureVirtualMachineExtensionWithSettingsIP(extensionName, vmName)
 
