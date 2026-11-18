@@ -87,6 +87,12 @@ func (t *ecsTestClient) DescribeTasks(ctx context.Context, params *ecs.DescribeT
 					ContainerOverrides: []types.ContainerOverride{
 						{
 							Name: new("busybox"),
+							Environment: []types.KeyValuePair{
+								{
+									Name:  new("DB_PASSWORD"),
+									Value: new("sentinel-task-override-value"),
+								},
+							},
 						},
 						{
 							Name: new("simple-app"),

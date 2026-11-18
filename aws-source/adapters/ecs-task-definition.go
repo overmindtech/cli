@@ -29,7 +29,9 @@ func taskDefinitionGetFunc(ctx context.Context, client ECSClient, scope string, 
 
 	td := out.TaskDefinition
 
-	attributes, err := ToAttributesWithExclude(td)
+	// Serialize a redacted copy. Links below are still extracted from the
+	// original values.
+	attributes, err := ToAttributesWithExclude(redactTaskDefinition(td))
 
 	if err != nil {
 		return nil, err

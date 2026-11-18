@@ -43,7 +43,18 @@ func launchTemplateVersionOutputMapper(_ context.Context, _ *ec2.Client, scope s
 	for _, ltv := range output.LaunchTemplateVersions {
 		var err error
 		var attrs *sdp.ItemAttributes
-		attrs, err = ToAttributesWithExclude(ltv)
+
+		// User data is the instance bootstrap script and often holds
+		// credentials. Serialize a copy that keeps only a marker showing
+		// that user data is set.
+		serialized := ltv
+		if ltv.LaunchTemplateData != nil && ltv.LaunchTemplateData.UserData != nil {
+			dataCopy := *ltv.LaunchTemplateData
+			dataCopy.UserData = new(redactedValue)
+			serialized.LaunchTemplateData = &dataCopy
+		}
+
+		attrs, err = ToAttributesWithExclude(serialized)
 
 		if err != nil {
 			return nil, &sdp.QueryError{
