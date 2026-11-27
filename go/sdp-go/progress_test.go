@@ -60,6 +60,27 @@ func TestResponseNilPublisher(t *testing.T) {
 	rs.DoneWithContext(ctx)
 }
 
+// waitForMessages waits until tc has at least n messages. The test fails if
+// this does not occur in 5 seconds.
+func waitForMessages(t *testing.T, tc *TestConnection, n int) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tc.MessagesMu.Lock()
+		got := len(tc.Messages)
+		tc.MessagesMu.Unlock()
+
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Expected at least %v messages in 5s, found %v", n, got)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestResponseSenderDone(t *testing.T) {
 	ctx := context.Background()
 
@@ -73,19 +94,18 @@ func TestResponseSenderDone(t *testing.T) {
 	// Start sending responses
 	rs.Start(ctx, &tc, "test", uuid.New())
 
-	// Give it enough time for ~10 responses
-	time.Sleep(100 * time.Millisecond)
+	// Wait for the initial response and 10 periodic responses. Each period
+	// is ResponseInterval +/- 10%, thus a fixed sleep cannot give a fixed count.
+	waitForMessages(t, &tc, 11)
 
-	// Stop
+	// Stop. This waits for the sender goroutine to stop and then publishes
+	// the final response, thus the test does not wait for a drain.
 	rs.DoneWithContext(ctx)
-
-	// Let it drain down
-	time.Sleep(100 * time.Millisecond)
 
 	// Inspect what was sent
 	tc.MessagesMu.Lock()
-	if len(tc.Messages) <= 10 {
-		t.Errorf("Expected <= 10 responses to be sent, found %v", len(tc.Messages))
+	if len(tc.Messages) < 12 {
+		t.Errorf("Expected at least 12 responses (11 WORKING and 1 final), found %v", len(tc.Messages))
 	}
 
 	// Make sure that the final message was a completion one
@@ -118,19 +138,18 @@ func TestResponseSenderError(t *testing.T) {
 	// Start sending responses
 	rs.Start(ctx, &tc, "test", uuid.New())
 
-	// Give it enough time for >10 responses
-	time.Sleep(120 * time.Millisecond)
+	// Wait for the initial response and 10 periodic responses. Each period
+	// is ResponseInterval +/- 10%, thus a fixed sleep cannot give a fixed count.
+	waitForMessages(t, &tc, 11)
 
-	// Stop
+	// Stop. This waits for the sender goroutine to stop and then publishes
+	// the final response, thus the test does not wait for a drain.
 	rs.ErrorWithContext(ctx)
-
-	// Let it drain down
-	time.Sleep(100 * time.Millisecond)
 
 	// Inspect what was sent
 	tc.MessagesMu.Lock()
-	if len(tc.Messages) <= 10 {
-		t.Errorf("Expected <= 10 responses to be sent, found %v", len(tc.Messages))
+	if len(tc.Messages) < 12 {
+		t.Errorf("Expected at least 12 responses (11 WORKING and 1 final), found %v", len(tc.Messages))
 	}
 
 	// Make sure that the final message was a completion one
@@ -163,19 +182,18 @@ func TestResponseSenderCancel(t *testing.T) {
 	// Start sending responses
 	rs.Start(ctx, &tc, "test", uuid.New())
 
-	// Give it enough time for >10 responses
-	time.Sleep(120 * time.Millisecond)
+	// Wait for the initial response and 10 periodic responses. Each period
+	// is ResponseInterval +/- 10%, thus a fixed sleep cannot give a fixed count.
+	waitForMessages(t, &tc, 11)
 
-	// Stop
+	// Stop. This waits for the sender goroutine to stop and then publishes
+	// the final response, thus the test does not wait for a drain.
 	rs.CancelWithContext(ctx)
-
-	// Let it drain down
-	time.Sleep(100 * time.Millisecond)
 
 	// Inspect what was sent
 	tc.MessagesMu.Lock()
-	if len(tc.Messages) <= 10 {
-		t.Errorf("Expected <= 10 responses to be sent, found %v", len(tc.Messages))
+	if len(tc.Messages) < 12 {
+		t.Errorf("Expected at least 12 responses (11 WORKING and 1 final), found %v", len(tc.Messages))
 	}
 
 	// Make sure that the final message was a completion one
