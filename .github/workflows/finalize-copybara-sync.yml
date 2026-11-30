@@ -30,6 +30,13 @@ jobs:
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
+          # Push with a PAT, not GITHUB_TOKEN: pushes made with GITHUB_TOKEN do
+          # not trigger other workflows, so the go mod tidy commit (the PR head)
+          # would get no test run. With the PAT, tests.yml runs on push and its
+          # checks show on the sync PR. The push also re-runs this workflow,
+          # so this run stops after pushing and the new run (which finds
+          # nothing to tidy) opens the PR.
+          token: ${{ secrets.RELEASE_PAT }}
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -45,6 +52,7 @@ jobs:
         run: go mod tidy
 
       - name: Commit and push go mod tidy changes
+        id: tidy
         env:
           HEAD_BRANCH: ${{ github.ref_name }}
         run: |
@@ -52,11 +60,13 @@ jobs:
             git add go.mod go.sum
             git commit -m "Run go mod tidy"
             git push origin "$HEAD_BRANCH"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
           else
             echo "No changes from go mod tidy"
           fi
 
       - name: Extract original commit author
+        if: steps.tidy.outputs.pushed != 'true'
         id: author
         run: |
           # Get the GitHub username from the most recent non-bot commit
@@ -77,6 +87,7 @@ jobs:
           fi
 
       - name: Create Pull Request
+        if: steps.tidy.outputs.pushed != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
