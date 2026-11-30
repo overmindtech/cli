@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"cloud.google.com/go/bigquery/datatransfer/apiv1/datatransferpb"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/overmindtech/cli/go/discovery"
@@ -33,6 +34,10 @@ func TestBigQueryDataTransferTransferConfig(t *testing.T) {
 	dataSourceId := "test-data-source"
 	notificationPubsubTopic := "projects/test-project/topics/test-topic"
 	kmsKeyName := "projects/test-project/locations/us-central1/keyRings/test-ring/cryptoKeys/test-key"
+	const (
+		paramName     = "secret_access_key"
+		paramSentinel = "ovm-transfer-param-sentinel-0a4f"
+	)
 
 	// Create mock protobuf objects
 	transferConfig := &datatransferpb.TransferConfig{
@@ -47,6 +52,9 @@ func TestBigQueryDataTransferTransferConfig(t *testing.T) {
 		EncryptionConfiguration: &datatransferpb.EncryptionConfiguration{
 			KmsKeyName: stringValuePtr(kmsKeyName),
 		},
+		Params: &structpb.Struct{Fields: map[string]*structpb.Value{
+			paramName: structpb.NewStringValue(paramSentinel),
+		}},
 	}
 
 	transferConfig2 := &datatransferpb.TransferConfig{
@@ -102,6 +110,11 @@ func TestBigQueryDataTransferTransferConfig(t *testing.T) {
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
 		}
+
+		assertAttributesRedacted(t, sdpItem,
+			[]string{paramSentinel},
+			[]string{paramName},
+		)
 		if sdpItem.UniqueAttributeValue() != combinedQuery {
 			t.Errorf("Expected unique attribute value '%s', got %s", combinedQuery, sdpItem.UniqueAttributeValue())
 		}

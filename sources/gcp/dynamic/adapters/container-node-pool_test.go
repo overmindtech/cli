@@ -23,6 +23,10 @@ func TestContainerNodePool(t *testing.T) {
 	clusterName := "test-cluster"
 	linker := gcpshared.NewLinker()
 	nodePoolName := "test-node-pool"
+	const (
+		metadataKey      = "startup-script"
+		metadataSentinel = "ovm-gke-node-pool-metadata-sentinel-4c6d"
+	)
 
 	// Create mock protobuf object
 	nodePool := &containerpb.NodePool{
@@ -31,6 +35,7 @@ func TestContainerNodePool(t *testing.T) {
 			BootDiskKmsKey: "projects/test-project/locations/global/keyRings/test-ring/cryptoKeys/test-key",
 			ServiceAccount: "test-sa@test-project.iam.gserviceaccount.com",
 			NodeGroup:      fmt.Sprintf("projects/%s/zones/%s-a/nodeGroups/test-group", projectID, location),
+			Metadata:       map[string]string{metadataKey: metadataSentinel},
 		},
 	}
 
@@ -81,6 +86,11 @@ func TestContainerNodePool(t *testing.T) {
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
 		}
+
+		assertAttributesRedacted(t, sdpItem,
+			[]string{metadataSentinel},
+			[]string{metadataKey},
+		)
 		if sdpItem.UniqueAttributeValue() != combinedQuery {
 			t.Errorf("Expected unique attribute value '%s', got %s", combinedQuery, sdpItem.UniqueAttributeValue())
 		}

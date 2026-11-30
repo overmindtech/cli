@@ -14,7 +14,7 @@ import (
 // Intermediate arrays are walked in full so a path such as template.containers.env.value
 // deletes value on every env entry of every container.
 func ToAttributesWithExclude(i any, exclusions ...string) (*sdp.ItemAttributes, error) {
-	return ToAttributesRedacting(i, exclusions, nil)
+	return ToAttributesRedacting(i, exclusions, nil, nil)
 }
 
 // ToAttributesWithPresence converts an interface to SDP attributes, excluding
@@ -23,20 +23,26 @@ func ToAttributesWithExclude(i any, exclusions ...string) (*sdp.ItemAttributes, 
 // guessed value. The key stays at the same JSON path so add/remove is visible.
 // A missing path is a no-op.
 func ToAttributesWithPresence(i any, exclude []string, presencePaths []string) (*sdp.ItemAttributes, error) {
-	return toAttributesTransformed(i, exclude, nil, presencePaths)
+	return toAttributesTransformed(i, exclude, nil, nil, presencePaths)
 }
 
 // ToAttributesRedacting converts an interface to SDP attributes, then redacts
 // selected fields on that attribute copy. exclude drops keys (case-insensitive),
-// and dotted paths descend maps and every element of arrays. blankMaps names
-// maps whose values are each replaced with an empty string; keys are kept.
-// A missing path is a no-op. A non-string map value is also replaced with an
-// empty string so an unexpected JSON type cannot keep a secret.
-func ToAttributesRedacting(i any, exclude []string, blankMaps []string) (*sdp.ItemAttributes, error) {
-	return toAttributesTransformed(i, exclude, blankMaps, nil)
+// and dotted paths descend maps and every element of arrays. The segment "*"
+// matches every key of a map. blankMaps names maps whose values are each
+// replaced with an empty string; keys are kept. A nested map value keeps its
+// keys, and the same rule blanks its values.
+// blankKeyValueLists names lists of "KEY=VALUE" strings, such as Cloud Build
+// step env. Each entry keeps "KEY=" and loses the value.
+// A missing path is a no-op. A map value that is not a map, and a list entry
+// that is not a string, is also replaced with an empty string so an unexpected
+// JSON type cannot keep a secret. A list entry without "=" also becomes an
+// empty string.
+func ToAttributesRedacting(i any, exclude, blankMaps, blankKeyValueLists []string) (*sdp.ItemAttributes, error) {
+	return toAttributesTransformed(i, exclude, blankMaps, blankKeyValueLists, nil)
 }
 
-func toAttributesTransformed(i any, exclude, blankMaps, presencePaths []string) (*sdp.ItemAttributes, error) {
+func toAttributesTransformed(i any, exclude, blankMaps, blankKeyValueLists, presencePaths []string) (*sdp.ItemAttributes, error) {
 	b, err := json.Marshal(i)
 	if err != nil {
 		return nil, err
@@ -61,6 +67,13 @@ func toAttributesTransformed(i any, exclude, blankMaps, presencePaths []string) 
 		walkAndBlankMap(m, strings.Split(path, "."))
 	}
 
+	for _, path := range blankKeyValueLists {
+		if path == "" {
+			continue
+		}
+		walkAndBlankKeyValueList(m, strings.Split(path, "."))
+	}
+
 	for _, path := range presencePaths {
 		if path == "" {
 			continue
@@ -71,88 +84,95 @@ func toAttributesTransformed(i any, exclude, blankMaps, presencePaths []string) 
 	return sdp.ToAttributes(m)
 }
 
-func walkAndDelete(node any, path []string) {
+// walkPath calls apply for every map key that path reaches from node.
+// Segments match keys case-insensitively. The segment "*" matches every key
+// of a map. Use it for a map whose keys are names that users choose.
+// The walk goes into each element of an array. An array does not use a segment.
+func walkPath(node any, path []string, apply func(parent map[string]any, key string)) {
 	if len(path) == 0 || node == nil {
 		return
 	}
 
 	switch current := node.(type) {
 	case map[string]any:
-		key := path[0]
+		segment := path[0]
 		for k, v := range current {
-			if !strings.EqualFold(k, key) {
+			if segment != "*" && !strings.EqualFold(k, segment) {
 				continue
 			}
 			if len(path) == 1 {
-				delete(current, k)
-				return
+				apply(current, k)
+				continue
 			}
-			walkAndDelete(v, path[1:])
-			return
+			walkPath(v, path[1:], apply)
 		}
 	case []any:
 		for _, elem := range current {
-			walkAndDelete(elem, path)
+			walkPath(elem, path, apply)
 		}
 	}
+}
+
+func walkAndDelete(node any, path []string) {
+	walkPath(node, path, func(parent map[string]any, key string) {
+		delete(parent, key)
+	})
 }
 
 func walkAndBlankMap(node any, path []string) {
-	if len(path) == 0 || node == nil {
-		return
-	}
-
-	switch current := node.(type) {
-	case map[string]any:
-		key := path[0]
-		for k, v := range current {
-			if !strings.EqualFold(k, key) {
-				continue
-			}
-			if len(path) == 1 {
-				nested, ok := v.(map[string]any)
-				if !ok {
-					return
-				}
-				for mk := range nested {
-					nested[mk] = ""
-				}
-				return
-			}
-			walkAndBlankMap(v, path[1:])
+	walkPath(node, path, func(parent map[string]any, key string) {
+		nested, ok := parent[key].(map[string]any)
+		if !ok {
 			return
 		}
-	case []any:
-		for _, elem := range current {
-			walkAndBlankMap(elem, path)
+		for mk, mv := range nested {
+			nested[mk] = blankValue(mv)
 		}
+	})
+}
+
+// blankValue keeps the keys of a nested map and blanks its values. Any other
+// value, for example an array, becomes an empty string.
+func blankValue(v any) any {
+	nested, ok := v.(map[string]any)
+	if !ok {
+		return ""
 	}
+	for k, nv := range nested {
+		nested[k] = blankValue(nv)
+	}
+	return nested
+}
+
+func walkAndBlankKeyValueList(node any, path []string) {
+	walkPath(node, path, func(parent map[string]any, key string) {
+		list, ok := parent[key].([]any)
+		if !ok {
+			return
+		}
+		for idx, entry := range list {
+			list[idx] = blankKeyValue(entry)
+		}
+	})
+}
+
+// blankKeyValue turns "KEY=VALUE" into "KEY=". Any other entry becomes "".
+func blankKeyValue(entry any) string {
+	s, ok := entry.(string)
+	if !ok {
+		return ""
+	}
+	key, _, found := strings.Cut(s, "=")
+	if !found {
+		return ""
+	}
+	return key + "="
 }
 
 func walkAndMarkPresent(node any, path []string) {
-	if len(path) == 0 || node == nil {
-		return
-	}
-
-	switch current := node.(type) {
-	case map[string]any:
-		key := path[0]
-		for k, v := range current {
-			if !strings.EqualFold(k, key) {
-				continue
-			}
-			if len(path) == 1 {
-				current[k] = true
-				return
-			}
-			walkAndMarkPresent(v, path[1:])
-			return
-		}
-	case []any:
-		for _, elem := range current {
-			walkAndMarkPresent(elem, path)
-		}
-	}
+	walkPath(node, path, func(parent map[string]any, key string) {
+		parent[key] = true
+	})
 }
 
 // CompositeLookupKey creates a composite lookup key from multiple query parts.

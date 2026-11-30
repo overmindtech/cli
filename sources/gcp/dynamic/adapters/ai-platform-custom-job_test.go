@@ -2,8 +2,10 @@ package adapters_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"google.golang.org/api/aiplatform/v1"
@@ -21,12 +23,37 @@ func TestAIPlatformCustomJob(t *testing.T) {
 	projectID := "test-project"
 	linker := gcpshared.NewLinker()
 	jobID := "test-job"
+	const (
+		containerEnvName     = "DATABASE_URL"
+		containerEnvSentinel = "ovm-vertex-container-env-sentinel-3c9d"
+		pythonEnvName        = "HF_TOKEN"
+		pythonEnvSentinel    = "ovm-vertex-python-env-sentinel-6a1f"
+	)
 
 	customJob := &aiplatform.GoogleCloudAiplatformV1CustomJob{
 		Name: fmt.Sprintf("projects/%s/locations/global/customJobs/%s", projectID, jobID),
 		JobSpec: &aiplatform.GoogleCloudAiplatformV1CustomJobSpec{
 			ServiceAccount: "aiplatform-sa@test-project.iam.gserviceaccount.com",
 			Network:        fmt.Sprintf("projects/%s/global/networks/default", projectID),
+			WorkerPoolSpecs: []*aiplatform.GoogleCloudAiplatformV1WorkerPoolSpec{
+				{
+					ContainerSpec: &aiplatform.GoogleCloudAiplatformV1ContainerSpec{
+						ImageUri: "us-central1-docker.pkg.dev/test-project/repo/trainer:latest",
+						Env: []*aiplatform.GoogleCloudAiplatformV1EnvVar{
+							{Name: containerEnvName, Value: containerEnvSentinel},
+						},
+					},
+				},
+				{
+					PythonPackageSpec: &aiplatform.GoogleCloudAiplatformV1PythonPackageSpec{
+						ExecutorImageUri: "us-docker.pkg.dev/vertex-ai/training/pytorch-gpu.2-1:latest",
+						PythonModule:     "trainer.task",
+						Env: []*aiplatform.GoogleCloudAiplatformV1EnvVar{
+							{Name: pythonEnvName, Value: pythonEnvSentinel},
+						},
+					},
+				},
+			},
 		},
 		EncryptionSpec: &aiplatform.GoogleCloudAiplatformV1EncryptionSpec{
 			KmsKeyName: "projects/test-project/locations/global/keyRings/my-keyring/cryptoKeys/my-key",
@@ -64,6 +91,21 @@ func TestAIPlatformCustomJob(t *testing.T) {
 
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
+		}
+
+		attrsJSON, marshalErr := json.Marshal(sdpItem.GetAttributes().GetAttrStruct().AsMap())
+		if marshalErr != nil {
+			t.Fatalf("marshal attributes: %v", marshalErr)
+		}
+		for _, sentinel := range []string{containerEnvSentinel, pythonEnvSentinel} {
+			if strings.Contains(string(attrsJSON), sentinel) {
+				t.Errorf("plaintext env value leaked in attributes: %s", attrsJSON)
+			}
+		}
+		for _, name := range []string{containerEnvName, pythonEnvName} {
+			if !strings.Contains(string(attrsJSON), name) {
+				t.Errorf("expected env name %q to remain in attributes: %s", name, attrsJSON)
+			}
 		}
 
 		t.Run("StaticTests", func(t *testing.T) {
