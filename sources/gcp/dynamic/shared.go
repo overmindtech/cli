@@ -102,12 +102,63 @@ func externalToSDP(
 	nameSelector string,
 ) (*sdp.Item, error) {
 	// Redact on the attribute copy so linkItem still walks the original
-	// API payload. Instance templates drop metadata items; Cloud Run and
-	// Cloud Functions drop plaintext environment values while keeping
-	// names and secret references.
+	// API payload. Instance templates drop metadata items. Cloud Run,
+	// Cloud Functions and Vertex AI drop plaintext environment values and
+	// keep names and secret references. Cloud Build builds keep only "KEY="
+	// of each step and option env entry. They keep substitution keys and
+	// blank the values. Cloud Build secretEnv holds only names, so it stays.
+	// Cloud Build step args, step scripts and step outputs have no names to
+	// keep, so the attribute copy drops them. GKE and Dataproc keep metadata
+	// and property keys and blank the values. GKE drops the legacy basic-auth
+	// password and client key. Dataflow pipeline options, Vertex AI pipeline
+	// parameters and BigQuery Data Transfer params keep their keys and blank
+	// the values.
 	exclusions := []string{"labels"}
-	var blankMaps []string
+	var blankMaps, blankKeyValueLists []string
 	switch sdpAssetType.String() {
+	case gcpshared.AIPlatformCustomJob.String():
+		exclusions = append(exclusions,
+			"jobSpec.workerPoolSpecs.containerSpec.env.value",
+			"jobSpec.workerPoolSpecs.pythonPackageSpec.env.value",
+		)
+	case gcpshared.AIPlatformModel.String():
+		exclusions = append(exclusions, "containerSpec.env.value")
+	case gcpshared.AIPlatformPipelineJob.String():
+		exclusions = append(exclusions,
+			"pipelineSpec.deploymentSpec.executors.*.container.env.value",
+		)
+		blankMaps = []string{
+			"runtimeConfig.parameterValues",
+			"runtimeConfig.parameters",
+		}
+	case gcpshared.BigQueryDataTransferTransferConfig.String():
+		blankMaps = []string{"params"}
+	case gcpshared.CloudBuildBuild.String():
+		exclusions = append(exclusions,
+			"steps.args",
+			"steps.script",
+			"results.buildStepOutputs",
+		)
+		blankMaps = []string{"substitutions"}
+		blankKeyValueLists = []string{"steps.env", "options.env"}
+	case gcpshared.ContainerCluster.String():
+		exclusions = append(exclusions,
+			"masterAuth.password",
+			"masterAuth.clientKey",
+		)
+		blankMaps = []string{
+			"nodeConfig.metadata",
+			"nodePools.config.metadata",
+		}
+	case gcpshared.ContainerNodePool.String():
+		blankMaps = []string{"config.metadata"}
+	case gcpshared.DataflowJob.String():
+		blankMaps = []string{"environment.sdkPipelineOptions"}
+	case gcpshared.DataprocCluster.String():
+		blankMaps = []string{
+			"config.gceClusterConfig.metadata",
+			"config.softwareConfig.properties",
+		}
 	case gcpshared.ComputeInstanceTemplate.String():
 		exclusions = append(exclusions, "properties.metadata.items")
 	case gcpshared.RunService.String():
@@ -123,7 +174,7 @@ func externalToSDP(
 			"buildConfig.environmentVariables",
 		}
 	}
-	attributes, err := shared.ToAttributesRedacting(resp, exclusions, blankMaps)
+	attributes, err := shared.ToAttributesRedacting(resp, exclusions, blankMaps, blankKeyValueLists)
 	if err != nil {
 		return nil, err
 	}
