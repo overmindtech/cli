@@ -2,8 +2,10 @@ package adapters_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"cloud.google.com/go/aiplatform/apiv1/aiplatformpb"
@@ -21,6 +23,10 @@ func TestAIPlatformModel(t *testing.T) {
 	projectID := "test-project"
 	linker := gcpshared.NewLinker()
 	modelName := "test-model"
+	const (
+		envName     = "MODEL_API_KEY"
+		envSentinel = "ovm-vertex-model-env-sentinel-2e8b"
+	)
 
 	// Create mock protobuf object
 	model := &aiplatformpb.Model{
@@ -32,6 +38,9 @@ func TestAIPlatformModel(t *testing.T) {
 		},
 		ContainerSpec: &aiplatformpb.ModelContainerSpec{
 			ImageUri: "us-central1-docker.pkg.dev/test-project/test-repo/test-image:latest",
+			Env: []*aiplatformpb.EnvVar{
+				{Name: envName, Value: envSentinel},
+			},
 		},
 		PipelineJob: "projects/test-project/locations/global/pipelineJobs/test-pipeline",
 		ArtifactUri: fmt.Sprintf("gs://%s-model-artifacts/model/", projectID),
@@ -91,6 +100,17 @@ func TestAIPlatformModel(t *testing.T) {
 		}
 		if sdpItem.UniqueAttributeValue() != modelName {
 			t.Errorf("Expected unique attribute value '%s', got %s", modelName, sdpItem.UniqueAttributeValue())
+		}
+
+		attrsJSON, marshalErr := json.Marshal(sdpItem.GetAttributes().GetAttrStruct().AsMap())
+		if marshalErr != nil {
+			t.Fatalf("marshal attributes: %v", marshalErr)
+		}
+		if strings.Contains(string(attrsJSON), envSentinel) {
+			t.Errorf("plaintext env value leaked in attributes: %s", attrsJSON)
+		}
+		if !strings.Contains(string(attrsJSON), envName) {
+			t.Errorf("expected env name %q to remain in attributes: %s", envName, attrsJSON)
 		}
 		if sdpItem.GetScope() != projectID {
 			t.Errorf("Expected scope '%s', got %s", projectID, sdpItem.GetScope())

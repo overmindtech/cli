@@ -2,6 +2,7 @@ package shared
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/keyvault/armkeyvault/v2"
@@ -118,7 +119,7 @@ func TestToAttributesRedacting_deletesLeafThroughArrays(t *testing.T) {
 		},
 	}
 
-	attrs, err := ToAttributesRedacting(payload, []string{"template.containers.env.value"}, nil)
+	attrs, err := ToAttributesRedacting(payload, []string{"template.containers.env.value"}, nil, nil)
 	if err != nil {
 		t.Fatalf("ToAttributesRedacting: %v", err)
 	}
@@ -191,7 +192,7 @@ func TestToAttributesRedacting_blanksMapValues(t *testing.T) {
 		"runtime": "python39",
 	}
 
-	attrs, err := ToAttributesRedacting(payload, nil, []string{"environmentVariables"})
+	attrs, err := ToAttributesRedacting(payload, nil, []string{"environmentVariables"}, nil)
 	if err != nil {
 		t.Fatalf("ToAttributesRedacting: %v", err)
 	}
@@ -216,6 +217,82 @@ func TestToAttributesRedacting_blanksMapValues(t *testing.T) {
 	}
 	if attrMap["runtime"] != "python39" {
 		t.Errorf("expected sibling runtime to remain, got %v", attrMap["runtime"])
+	}
+}
+
+func TestToAttributesRedacting_blanksKeyValueListsThroughArrays(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stepSentinel   = "step-env-sentinel-5d0e"
+		optionSentinel = "option-env-sentinel-1b7a"
+	)
+	payload := map[string]any{
+		"steps": []any{
+			map[string]any{
+				"name": "gcr.io/cloud-builders/docker",
+				"env": []any{
+					"NPM_TOKEN=" + stepSentinel,
+					"URL=https://example.invalid/?a=b",
+					"NO_EQUALS_" + stepSentinel,
+					42,
+				},
+				"secretEnv": []any{"API_KEY"},
+			},
+		},
+		"options": map[string]any{
+			"env": []any{"DEPLOY_KEY=" + optionSentinel, "EMPTY="},
+		},
+	}
+
+	attrs, err := ToAttributesRedacting(payload, nil, nil, []string{"steps.env", "options.env", "missing.env"})
+	if err != nil {
+		t.Fatalf("ToAttributesRedacting: %v", err)
+	}
+
+	attrMap := attrs.GetAttrStruct().AsMap()
+	attrsJSON := mustMarshalAttrs(t, attrMap)
+	for _, leaked := range []string{stepSentinel, optionSentinel, "https://example.invalid"} {
+		if strings.Contains(attrsJSON, leaked) {
+			t.Fatalf("value %q leaked in attributes: %s", leaked, attrsJSON)
+		}
+	}
+
+	steps, ok := attrMap["steps"].([]any)
+	if !ok || len(steps) != 1 {
+		t.Fatalf("expected 1 step, got %#v", attrMap["steps"])
+	}
+	step, ok := steps[0].(map[string]any)
+	if !ok {
+		t.Fatalf("expected step object, got %T", steps[0])
+	}
+	if step["name"] != "gcr.io/cloud-builders/docker" {
+		t.Errorf("expected step name to remain, got %v", step["name"])
+	}
+	assertStringList(t, "steps[0].env", step["env"], []string{"NPM_TOKEN=", "URL=", "", ""})
+	assertStringList(t, "steps[0].secretEnv", step["secretEnv"], []string{"API_KEY"})
+
+	options, ok := attrMap["options"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected options object, got %T", attrMap["options"])
+	}
+	assertStringList(t, "options.env", options["env"], []string{"DEPLOY_KEY=", "EMPTY="})
+}
+
+func assertStringList(t *testing.T, label string, got any, want []string) {
+	t.Helper()
+
+	list, ok := got.([]any)
+	if !ok {
+		t.Fatalf("%s: expected list, got %T", label, got)
+	}
+	if len(list) != len(want) {
+		t.Fatalf("%s: expected %d entries, got %d: %#v", label, len(want), len(list), list)
+	}
+	for i, w := range want {
+		if list[i] != w {
+			t.Errorf("%s[%d]: expected %q, got %#v", label, i, w, list[i])
+		}
 	}
 }
 
@@ -331,7 +408,7 @@ func TestToAttributesRedacting_nonArrayExcludeAndMissingBlankPath(t *testing.T) 
 		"keep": "visible",
 	}
 
-	attrs, err := ToAttributesRedacting(payload, []string{"properties.value"}, []string{"missing.environmentVariables"})
+	attrs, err := ToAttributesRedacting(payload, []string{"properties.value"}, []string{"missing.environmentVariables"}, nil)
 	if err != nil {
 		t.Fatalf("ToAttributesRedacting: %v", err)
 	}
@@ -413,4 +490,105 @@ func anyContainsStringValue(v any, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestToAttributesRedacting_wildcardSegmentMatchesEveryMapKey(t *testing.T) {
+	t.Parallel()
+
+	const (
+		trainSentinel = "wildcard-train-env-sentinel-8c2f"
+		evalSentinel  = "wildcard-eval-env-sentinel-0d5b"
+	)
+	payload := map[string]any{
+		"deploymentSpec": map[string]any{
+			"executors": map[string]any{
+				"exec-train": map[string]any{
+					"container": map[string]any{
+						"image": "gcr.io/test/train",
+						"env":   []any{map[string]any{"name": "API_KEY", "value": trainSentinel}},
+					},
+				},
+				"exec-eval": map[string]any{
+					"container": map[string]any{
+						"env": []any{map[string]any{"name": "DB_PASSWORD", "value": evalSentinel}},
+					},
+				},
+				"exec-importer": map[string]any{
+					"importer": map[string]any{"artifactUri": "gs://bucket/model"},
+				},
+			},
+		},
+	}
+
+	attrs, err := ToAttributesRedacting(payload, []string{"deploymentSpec.executors.*.container.env.value"}, nil, nil)
+	if err != nil {
+		t.Fatalf("ToAttributesRedacting: %v", err)
+	}
+
+	attrsJSON := mustMarshalAttrs(t, attrs.GetAttrStruct().AsMap())
+	for _, leaked := range []string{trainSentinel, evalSentinel} {
+		if strings.Contains(attrsJSON, leaked) {
+			t.Fatalf("value %q leaked in attributes: %s", leaked, attrsJSON)
+		}
+	}
+	for _, kept := range []string{"API_KEY", "DB_PASSWORD", "gcr.io/test/train", "gs://bucket/model"} {
+		if !strings.Contains(attrsJSON, kept) {
+			t.Errorf("expected %q to remain in attributes: %s", kept, attrsJSON)
+		}
+	}
+}
+
+func TestToAttributesRedacting_blanksNestedMapValuesAndKeepsKeys(t *testing.T) {
+	t.Parallel()
+
+	const (
+		optionSentinel  = "nested-option-sentinel-6e3a"
+		displaySentinel = "nested-display-sentinel-1f9c"
+	)
+	payload := map[string]any{
+		"sdkPipelineOptions": map[string]any{
+			"options": map[string]any{
+				"dbPassword": optionSentinel,
+				"numWorkers": 3,
+			},
+			"display_data": []any{
+				map[string]any{"key": "dbPassword", "value": displaySentinel},
+			},
+		},
+	}
+
+	attrs, err := ToAttributesRedacting(payload, nil, []string{"sdkPipelineOptions"}, nil)
+	if err != nil {
+		t.Fatalf("ToAttributesRedacting: %v", err)
+	}
+
+	attrMap := attrs.GetAttrStruct().AsMap()
+	attrsJSON := mustMarshalAttrs(t, attrMap)
+	for _, leaked := range []string{optionSentinel, displaySentinel} {
+		if strings.Contains(attrsJSON, leaked) {
+			t.Fatalf("value %q leaked in attributes: %s", leaked, attrsJSON)
+		}
+	}
+
+	sdkOptions, ok := attrMap["sdkPipelineOptions"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected sdkPipelineOptions map, got %T", attrMap["sdkPipelineOptions"])
+	}
+	if sdkOptions["display_data"] != "" {
+		t.Errorf("expected display_data array to become an empty string, got %#v", sdkOptions["display_data"])
+	}
+	options, ok := sdkOptions["options"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected options map, got %T", sdkOptions["options"])
+	}
+	for _, key := range []string{"dbPassword", "numWorkers"} {
+		value, exists := options[key]
+		if !exists {
+			t.Errorf("expected option name %q to remain", key)
+			continue
+		}
+		if value != "" {
+			t.Errorf("expected option %q to be an empty string, got %#v", key, value)
+		}
+	}
 }

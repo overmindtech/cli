@@ -24,6 +24,12 @@ func TestDataprocCluster(t *testing.T) {
 	zone := region + "-a"
 	linker := gcpshared.NewLinker()
 	clusterName := "test-cluster"
+	const (
+		metadataKey      = "startup-script"
+		metadataSentinel = "ovm-dataproc-metadata-sentinel-7f2b"
+		propertyKey      = "spark:spark.hadoop.fs.s3a.secret.key"
+		propertySentinel = "ovm-dataproc-property-sentinel-1d8e"
+	)
 
 	cluster := &dataprocpb.Cluster{
 		ClusterName: clusterName,
@@ -32,6 +38,10 @@ func TestDataprocCluster(t *testing.T) {
 				NetworkUri:     fmt.Sprintf("projects/%s/global/networks/default", projectID),
 				SubnetworkUri:  fmt.Sprintf("projects/%s/regions/%s/subnetworks/default-subnet", projectID, region),
 				ServiceAccount: "test-sa@test-project.iam.gserviceaccount.com",
+				Metadata:       map[string]string{metadataKey: metadataSentinel},
+			},
+			SoftwareConfig: &dataprocpb.SoftwareConfig{
+				Properties: map[string]string{propertyKey: propertySentinel},
 			},
 			EncryptionConfig: &dataprocpb.EncryptionConfig{
 				GcePdKmsKeyName: "projects/test-project/locations/global/keyRings/test-ring/cryptoKeys/test-key",
@@ -101,6 +111,11 @@ func TestDataprocCluster(t *testing.T) {
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
 		}
+
+		assertAttributesRedacted(t, sdpItem,
+			[]string{metadataSentinel, propertySentinel},
+			[]string{metadataKey, propertyKey},
+		)
 		if sdpItem.UniqueAttributeValue() != clusterName {
 			t.Errorf("Expected unique attribute value '%s', got %s", clusterName, sdpItem.UniqueAttributeValue())
 		}

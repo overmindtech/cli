@@ -22,6 +22,15 @@ func TestContainerCluster(t *testing.T) {
 	location := "us-central1-a"
 	linker := gcpshared.NewLinker()
 	clusterName := "test-cluster"
+	const (
+		nodeMetadataSentinel     = "ovm-gke-node-metadata-sentinel-5a1e"
+		poolMetadataSentinel     = "ovm-gke-pool-metadata-sentinel-8d3c"
+		masterPasswordSentinel   = "ovm-gke-master-password-sentinel-2b7f"
+		masterClientKeySentinel  = "ovm-gke-master-client-key-sentinel-9e4a"
+		nodeMetadataKey          = "startup-script"
+		poolMetadataKey          = "user-data"
+		masterAuthUsernameMarker = "admin"
+	)
 
 	// Create mock protobuf object
 	cluster := &containerpb.Cluster{
@@ -30,10 +39,19 @@ func TestContainerCluster(t *testing.T) {
 		Network:     fmt.Sprintf("projects/%s/global/networks/default", projectID),
 		Subnetwork:  fmt.Sprintf("projects/%s/regions/us-central1/subnetworks/default", projectID),
 		Location:    location,
+		NodeConfig: &containerpb.NodeConfig{ //nolint:staticcheck // The API still returns this deprecated field, so the test plants a secret in it.
+			Metadata: map[string]string{nodeMetadataKey: nodeMetadataSentinel},
+		},
+		MasterAuth: &containerpb.MasterAuth{
+			Username:  masterAuthUsernameMarker, //nolint:staticcheck // The API still returns this deprecated field.
+			Password:  masterPasswordSentinel,   //nolint:staticcheck // The API still returns this deprecated field.
+			ClientKey: masterClientKeySentinel,
+		},
 		NodePools: []*containerpb.NodePool{
 			{
 				Name: "default-pool",
 				Config: &containerpb.NodeConfig{
+					Metadata:       map[string]string{poolMetadataKey: poolMetadataSentinel},
 					ServiceAccount: fmt.Sprintf("test-service-account@%s.iam.gserviceaccount.com", projectID),
 					BootDiskKmsKey: "projects/test-project/locations/global/keyRings/test-ring/cryptoKeys/test-key",
 					// https://compute.googleapis.com/compute/v1/projects/{project}/zones/{zone}/nodeGroups/{nodeGroup}
@@ -123,6 +141,11 @@ func TestContainerCluster(t *testing.T) {
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
 		}
+
+		assertAttributesRedacted(t, sdpItem,
+			[]string{nodeMetadataSentinel, poolMetadataSentinel, masterPasswordSentinel, masterClientKeySentinel},
+			[]string{nodeMetadataKey, poolMetadataKey, `"username":"admin"`},
+		)
 		if sdpItem.UniqueAttributeValue() != combinedQuery {
 			t.Errorf("Expected unique attribute value '%s', got %s", combinedQuery, sdpItem.UniqueAttributeValue())
 		}

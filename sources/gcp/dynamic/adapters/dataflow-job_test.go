@@ -20,6 +20,11 @@ func TestDataflowJob(t *testing.T) {
 	linker := gcpshared.NewLinker()
 	location := "us-central1"
 	jobID := "2024-01-15_test-job-id-123"
+	const (
+		optionName      = "jdbcPassword"
+		optionSentinel  = "ovm-dataflow-option-sentinel-3e9a"
+		displaySentinel = "ovm-dataflow-display-sentinel-6b0c"
+	)
 
 	dataflowJob := map[string]any{
 		"id":               jobID,
@@ -30,6 +35,14 @@ func TestDataflowJob(t *testing.T) {
 		"environment": map[string]any{
 			"serviceAccountEmail": fmt.Sprintf("dataflow-sa@%s.iam.gserviceaccount.com", projectID),
 			"serviceKmsKeyName":   fmt.Sprintf("projects/%s/locations/%s/keyRings/dataflow-ring/cryptoKeys/dataflow-key", projectID, location),
+			"sdkPipelineOptions": map[string]any{
+				"options": map[string]any{
+					optionName: optionSentinel,
+				},
+				"display_data": []any{
+					map[string]any{"key": optionName, "value": displaySentinel},
+				},
+			},
 			"workerPools": []any{
 				map[string]any{
 					"network":     fmt.Sprintf("projects/%s/global/networks/dataflow-network", projectID),
@@ -114,6 +127,11 @@ func TestDataflowJob(t *testing.T) {
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
 		}
+
+		assertAttributesRedacted(t, sdpItem,
+			[]string{optionSentinel, displaySentinel},
+			[]string{optionName},
+		)
 		if sdpItem.UniqueAttributeValue() != getQuery {
 			t.Errorf("Expected unique attribute value '%s', got %s", getQuery, sdpItem.UniqueAttributeValue())
 		}

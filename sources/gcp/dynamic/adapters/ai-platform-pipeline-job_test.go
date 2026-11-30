@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"google.golang.org/api/aiplatform/v1"
+	"google.golang.org/api/googleapi"
 
 	"github.com/overmindtech/cli/go/discovery"
 	"github.com/overmindtech/cli/go/sdp-go"
@@ -21,6 +22,15 @@ func TestAIPlatformPipelineJob(t *testing.T) {
 	projectID := "test-project"
 	linker := gcpshared.NewLinker()
 	jobID := "test-pipeline-job"
+	const (
+		parameterValueName     = "db_password"
+		parameterValueSentinel = "ovm-pipeline-parameter-value-sentinel-5c2e"
+		parameterName          = "api_token"
+		parameterSentinel      = "ovm-pipeline-parameter-sentinel-8a1d"
+		executorEnvName        = "HF_TOKEN"
+		executorEnvSentinel    = "ovm-pipeline-executor-env-sentinel-2f7b"
+		executorImage          = "us-docker.pkg.dev/test-project/repo/trainer:latest"
+	)
 
 	pipelineJob := &aiplatform.GoogleCloudAiplatformV1PipelineJob{
 		Name:           fmt.Sprintf("projects/%s/locations/global/pipelineJobs/%s", projectID, jobID),
@@ -29,6 +39,16 @@ func TestAIPlatformPipelineJob(t *testing.T) {
 		EncryptionSpec: &aiplatform.GoogleCloudAiplatformV1EncryptionSpec{
 			KmsKeyName: "projects/test-project/locations/global/keyRings/my-keyring/cryptoKeys/my-key",
 		},
+		RuntimeConfig: &aiplatform.GoogleCloudAiplatformV1PipelineJobRuntimeConfig{
+			ParameterValues: googleapi.RawMessage(fmt.Sprintf(`{%q: %q}`, parameterValueName, parameterValueSentinel)),
+			Parameters: map[string]aiplatform.GoogleCloudAiplatformV1Value{
+				parameterName: {StringValue: parameterSentinel},
+			},
+		},
+		PipelineSpec: googleapi.RawMessage(fmt.Sprintf(
+			`{"deploymentSpec": {"executors": {"exec-train": {"container": {"image": %q, "env": [{"name": %q, "value": %q}]}}}}}`,
+			executorImage, executorEnvName, executorEnvSentinel,
+		)),
 	}
 
 	jobList := &aiplatform.GoogleCloudAiplatformV1ListPipelineJobsResponse{
@@ -63,6 +83,11 @@ func TestAIPlatformPipelineJob(t *testing.T) {
 		if sdpItem.GetType() != sdpItemType.String() {
 			t.Errorf("Expected type %s, got %s", sdpItemType.String(), sdpItem.GetType())
 		}
+
+		assertAttributesRedacted(t, sdpItem,
+			[]string{parameterValueSentinel, parameterSentinel, executorEnvSentinel},
+			[]string{parameterValueName, parameterName, executorEnvName, executorImage},
+		)
 
 		t.Run("StaticTests", func(t *testing.T) {
 			queryTests := shared.QueryTests{
